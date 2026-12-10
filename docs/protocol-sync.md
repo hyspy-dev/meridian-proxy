@@ -127,11 +127,50 @@ packet is ever decoded. Version 2 → 3 happened between build 100 and build 208
 
 ## Current sync point
 
-Build **277**, CRC **2536706760** (signed -1758260536), protocol version 3 - 391 packets.
-Taken from the `pre-release` branch (`0.8.0-pre.5`, Sync 2026-11-12) onto `main` / `line/0.8.X`.
-The umbrella recipe is the `versions/0.8.X.conf` wildcard. Build 272 (`0.8.0-pre.4`, CRC
-2583978903) matches no live game any more (a kept copy of the install still runs it); 264
-(`0.8.0-pre.2`, CRC 240795988) and 268 (Sync 2026-10-29) neither.
+Build **299**, CRC **2063586476** (signed the same, the top bit is clear), protocol version 3 - 395
+packets. Taken from the `release` branch (`0.8.0`, Sync 2026-12-10; `0.8.0-pre.8` is the same build)
+onto `main` / `line/0.8.X`. The umbrella recipe is the `versions/0.8.X.conf` wildcard. The next
+pre-release, `0.9.0-pre.1`, is build 303 (CRC 25930551) and not synced yet.
+
+Changes from build 277 to 299 (core adapted in the same step; the tree's file list matched the
+upstream diff one to one):
+
+- Handshake, framing and ALPN (3) unchanged; no packet id moved. `DismountNPC` (294) is renamed
+  `Dismount`, same id and layout.
+- **Chunk grids.** Besides the world's own grid (network id 0, `ChunkGrid.MAIN_CHUNK_GRID_NETWORK_ID`)
+  the server can attach a bounded grid of chunks to an entity: `AddBoundedChunkGrid` (124, ToClient)
+  and `RemoveChunkGrid` (125, ToClient). Every chunk packet names its grid in a leading
+  `chunkGridNetworkId` int: `SetChunk`, `SetColumn`, `SetFluids`, `SetChunkHeightmap`,
+  `SetChunkTintmap`, `SetChunkEnvironments`, `SetAbsentChunks`, `ServerSetBlock(s)`,
+  `ServerSetFluid(s)`, `ServerSetHeight(s)`, `UnloadChunk(s)`, `UnloadSection`,
+  `UpdateBlockDamage(s)`, `SetBlockAnimationSpeeds`, `SetBlockMusicEmitter` (each fixed block +4),
+  and so do `InteractionChainData` / `InteractionSyncData` (the block an interaction aimed at);
+  `PlaySoundEvent3D.attachedChunkGridNetworkId` is nullable. A grid's coordinates are its own, so
+  core's `ChunkGrids.foreign` keeps every packet about another grid out of the world model
+  (chunk tracker, `WorldChunks`, keep-loaded view, container and target-block tracking); the client
+  gets them untouched. Chains core builds leave the id at 0, and a retargeted template is reset to 0.
+- **`EntityStatUpdate` is polymorphic**: `EntityStatOp` is gone, each operation is its own subclass
+  (`EntityStatInitUpdate`, `...PutModifierUpdate`, `...RemoveModifierUpdate`, `...AddUpdate` with
+  `amount`, `...SetUpdate`, `...MinimizeUpdate`, `...MaximizeUpdate`, `...ResetUpdate`,
+  `...MinUpdate`, `...MaxUpdate`), all with `predictable`. The old `Remove` operation has no
+  successor. Core's `StatSheet` and `ClientSpoofImpl` switch on the class.
+- `MovementStates` 4 -> 5 bytes (`passenger`, `turningLeft`, `turningRight`), so `ClientMovement`
+  is 117 -> 119 and every `SetMovementStates` / movement component differs on the wire. The bot
+  leaves the new flags false.
+- Input actions: `UpdateInputActionConfigs` (95, ToClient) and `ClientInputAction` (126, ToServer);
+  `SyncInteractionChain.inputActionId` / `inputActionTrigger` (default `Started`) pick the root of
+  the new `InteractionType.ServerInputAction` (28, appended); other types ignore them.
+- Fields that became non-null (no nullable bit any more): `ServerMessage.message`,
+  `UpdateTime.gameTime`, `UpdateKnownRecipes.known`, `BuilderToolState.id`, `ItemCategory.id`,
+  `ItemSoundSet.id` / `soundEventIndices`. A packet the proxy builds must fill them.
+- Smaller: `NameplateUpdate.color`, `ServerPlayerListPlayer.nameColor`, `MountedUpdate.anchorNodeName`,
+  `Model.blockCollisionEffects` (`BlockCollisionEffect` / `...Rule` / `BlockCollisionContact`),
+  `EntityEffect.modelAttachments` / `cosmeticsToHide`, `DisplayDebug.text`; particle, ambience and
+  `DebugFlags` fields. Handwritten `io/`: `ZstdNative` loads its library through the new
+  `ZstdPlatform`; no wire effect.
+
+The previous sync point was build 277 (`0.8.0-pre.5`, Sync 2026-11-12, CRC 2536706760), changes
+from 272 below. `0.8.0-pre.6` and `pre.7` were never synced.
 
 Changes from build 272 to 277 (nothing the proxy, core or a module needs to adapt to; no code
 changes - the tree's file list matched the upstream diff one to one):
