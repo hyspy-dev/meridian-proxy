@@ -531,6 +531,7 @@ public class ModuleManager {
         ModuleContextImpl context = new ModuleContextImpl(meta.name, dataDir, handlerRegistry,
                 eventBus, serviceRegistry, offloadExecutor, scheduler, meta.updateUrl);
         context.commands = commandRegistry;
+        context.modulesDir = currentPluginsDir;
         ModuleEntry entry = new ModuleEntry(meta.name, meta.version, module, context);
 
         module.onEnable(context);

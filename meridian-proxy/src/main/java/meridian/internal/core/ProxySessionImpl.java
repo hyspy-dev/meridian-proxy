@@ -72,13 +72,40 @@ public class ProxySessionImpl implements ProxySession {
     Channel clientChannelRaw() { return clientChannel; }
     Channel serverChannelRaw() { return serverChannel; }
 
-    /** Closes both client and server channels asynchronously. */
+    /**
+     * Closes both channels asynchronously: the server's once what was written to it has gone out -
+     * a last packet (the client's word that it is leaving) is not lost to the close - and the
+     * client's after it. The client's end closed first takes the server's stream down with it (a
+     * headless client's end does so at once), the write still queued for it then failing.
+     *
+     * <p>The server's QUIC stream is ended, not torn down: its sending side finished (FIN after the
+     * data), and the server, reading to the end, closes the connection - as the game does when it
+     * quits. A stream reset while the server is still sending drops what was still to go.
+     */
     public void disconnect() {
-        if (clientChannel != null && clientChannel.isActive()) {
-            clientChannel.eventLoop().execute(clientChannel::close);
+        Channel server = serverChannel;
+        Channel client = clientChannel;
+        if (server == null || !server.isActive()) {
+            close(client);
+            return;
         }
-        if (serverChannel != null && serverChannel.isActive()) {
-            serverChannel.eventLoop().execute(serverChannel::close);
+        // Queued behind the writes already handed to the server's loop: its flush completes once they are out.
+        server.eventLoop().execute(() -> server.writeAndFlush(io.netty.buffer.Unpooled.EMPTY_BUFFER).addListener(f -> {
+            if (!f.isSuccess()) {
+                log.warn("disconnect: what was written to the server did not all go out ({})", String.valueOf(f.cause()));
+            }
+            if (server instanceof io.netty.incubator.codec.quic.QuicStreamChannel stream && !stream.isOutputShutdown()) {
+                stream.shutdownOutput().addListener(x -> close(client));
+            } else {
+                server.close();
+                close(client);
+            }
+        }));
+    }
+
+    private static void close(Channel ch) {
+        if (ch != null && ch.isActive()) {
+            ch.eventLoop().execute(ch::close);
         }
     }
 
@@ -114,7 +141,11 @@ public class ProxySessionImpl implements ProxySession {
             if (framed.refCnt() > 0) framed.release();
             return;
         }
-        ch.eventLoop().execute(() -> ch.writeAndFlush(framed));
+        ch.eventLoop().execute(() -> ch.writeAndFlush(framed).addListener(f -> {
+            if (!f.isSuccess()) {
+                log.warn("sendRawToServer: the write did not go out ({})", f.cause() == null ? "?" : f.cause().toString());
+            }
+        }));
     }
 
     @SuppressWarnings("unchecked")
@@ -137,6 +168,32 @@ public class ProxySessionImpl implements ProxySession {
             sendRawToClient(framed);
             tapForged(packet, meridian.api.packet.Direction.S2C);
         }
+    }
+
+    @Override
+    public java.util.concurrent.CompletableFuture<Void> writeToClient(Packet packet) {
+        java.util.concurrent.CompletableFuture<Void> done = new java.util.concurrent.CompletableFuture<>();
+        ByteBuf framed = frame(packet, false);
+        if (framed == null) {
+            done.complete(null);
+            return done;
+        }
+        tapForged(packet, meridian.api.packet.Direction.S2C);
+        Channel ch = clientChannel;
+        if (headless != null || ch == null || !ch.isActive()) {
+            sendRawToClient(framed);    // releases it, and says why where that is worth saying
+            done.complete(null);
+            return done;
+        }
+        ch.eventLoop().execute(() -> ch.writeAndFlush(framed).addListener(f -> {
+            if (f.isSuccess()) {
+                done.complete(null);
+            } else {
+                done.completeExceptionally(f.cause() == null
+                        ? new java.io.IOException("the write to the client did not go out") : f.cause());
+            }
+        }));
+        return done;
     }
 
     @Override

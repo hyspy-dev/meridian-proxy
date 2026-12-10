@@ -102,6 +102,18 @@ final class ModuleContextImpl implements ModuleContext {
         return Version.VERSION;
     }
 
+    /** The folder this connection's modules were loaded from; its parent is the server's folder. */
+    volatile Path modulesDir;
+
+    @Override
+    public java.util.Optional<Path> serverDirectory() {
+        Path m = modulesDir;
+        if (m == null) {
+            return meridian.api.module.ModuleContext.super.serverDirectory();
+        }
+        return java.util.Optional.ofNullable(m.toAbsolutePath().normalize().getParent());
+    }
+
     @Override
     public java.util.Optional<Path> gameDirectory() {
         return meridian.internal.GameLocation.gameDirectory();

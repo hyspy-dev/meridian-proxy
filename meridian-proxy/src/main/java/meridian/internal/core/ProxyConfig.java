@@ -223,24 +223,43 @@ public record ProxyConfig(
     }
 
     /**
-     * Creates a per-server modules folder, seeding a brand-new one from
-     * {@link #defaultModulesDir()} — the <b>whole folder</b>, not just the jars: {@code
-     * disabled/}, the launcher's {@code modules.json} offer, any per-module settings a user
-     * keeps there. An existing folder is never touched, so per-server customisation survives.
-     *
-     * @return true when the folder was created and seeded from the defaults
+     * The shared default set of the player's own asset packs, {@code <jar-dir>/assets_custom}, a
+     * server's {@code assets_custom/} is seeded from - as {@link #defaultModulesDir()} is for
+     * modules.
      */
-    public static boolean createServerModulesDir(Path serverModulesDir) throws IOException {
-        if (serverModulesDir == null || Files.exists(serverModulesDir)) return false;
-        Files.createDirectories(serverModulesDir);
-        Path defaults = defaultModulesDir();
-        if (!Files.isDirectory(defaults) || defaults.toAbsolutePath().normalize()
-                .equals(serverModulesDir.toAbsolutePath().normalize())) {
-            return false;   // nothing to seed from (or this IS the default folder)
+    public static Path defaultAssetsCustomDir() {
+        return jarDir().resolve(ASSETS_CUSTOM);
+    }
+
+    /** The folder of the player's own asset packs, beside {@code modules/} in a server's folder. */
+    public static final String ASSETS_CUSTOM = "assets_custom";
+
+    /**
+     * Makes sure a server folder has its {@code assets_custom/}: a missing one is created and seeded
+     * with a copy of {@link #defaultAssetsCustomDir()} (created too, empty, when it is missing), the
+     * way a new server's modules are. One that exists is never touched.
+     *
+     * @return true when the folder was created
+     */
+    public static boolean createServerAssetsCustomDir(Path serverDir) throws IOException {
+        if (serverDir == null) return false;
+        Path defaults = defaultAssetsCustomDir();
+        Files.createDirectories(defaults);
+        Path dir = serverDir.resolve(ASSETS_CUSTOM);
+        if (Files.exists(dir)) return false;
+        Files.createDirectories(dir);
+        if (defaults.toAbsolutePath().normalize().equals(dir.toAbsolutePath().normalize())) {
+            return true;    // this IS the default folder
         }
-        try (Stream<Path> tree = Files.walk(defaults)) {
+        copyTree(defaults, dir);
+        return true;
+    }
+
+    /** Copies every file and folder under {@code from} into {@code to}. */
+    private static void copyTree(Path from, Path to) throws IOException {
+        try (Stream<Path> tree = Files.walk(from)) {
             for (Path src : (Iterable<Path>) tree::iterator) {
-                Path dst = serverModulesDir.resolve(defaults.relativize(src).toString());
+                Path dst = to.resolve(from.relativize(src).toString());
                 if (Files.isDirectory(src)) {
                     Files.createDirectories(dst);
                 } else {
@@ -249,6 +268,33 @@ public record ProxyConfig(
                 }
             }
         }
+    }
+
+    /**
+     * Creates a per-server modules folder, seeding a brand-new one from
+     * {@link #defaultModulesDir()} — the <b>whole folder</b>, not just the jars: {@code
+     * disabled/}, the launcher's {@code modules.json} offer, any per-module settings a user
+     * keeps there. An existing folder is never touched, so per-server customisation survives.
+     *
+     * <p>The server folder's {@code assets_custom/} is seeded the same way, on its own terms
+     * ({@link #createServerAssetsCustomDir}): a server folder made before it existed gets one too.
+     *
+     * @return true when the folder was created and seeded from the defaults
+     */
+    public static boolean createServerModulesDir(Path serverModulesDir) throws IOException {
+        if (serverModulesDir == null) return false;
+        Path serverDir = serverModulesDir.toAbsolutePath().normalize().getParent();
+        if (serverDir != null && !serverDir.equals(jarDir().toAbsolutePath().normalize())) {
+            createServerAssetsCustomDir(serverDir);
+        }
+        if (Files.exists(serverModulesDir)) return false;
+        Files.createDirectories(serverModulesDir);
+        Path defaults = defaultModulesDir();
+        if (!Files.isDirectory(defaults) || defaults.toAbsolutePath().normalize()
+                .equals(serverModulesDir.toAbsolutePath().normalize())) {
+            return false;   // nothing to seed from (or this IS the default folder)
+        }
+        copyTree(defaults, serverModulesDir);
         return true;
     }
 

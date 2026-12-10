@@ -145,6 +145,7 @@ public final class SettingsRenderer {
             case SettingNode.RegexList r -> renderRegexList(r, store);
             case SettingNode.ColorValue c -> renderColor(c, store);
             case SettingNode.PlayerList p -> renderPlayerList(p, store);
+            case SettingNode.ItemList l -> renderItemList(l, store);
             case SettingNode.LiveList l -> renderLiveList(l);
             case SettingNode.LiveText t -> renderLiveText(t);
             case SettingNode.Button b -> renderButton(b);
@@ -278,6 +279,108 @@ public final class SettingsRenderer {
             }
         });
         return labeledAbove(l.label(), new JScrollPane(area));
+    }
+
+    /** Visible height of an editable list's rows before they scroll. */
+    private static final int ITEM_LIST_HEIGHT_PX = 120;
+
+    /**
+     * An editable list: the rows; a field; Add puts the field's text in as a row (once), Remove
+     * takes out the row the field holds; a row clicked fills the field; each filler fills it too.
+     */
+    private static JComponent renderItemList(SettingNode.ItemList l, SettingsStore store) {
+        List<String> current = new ArrayList<>(asStringList(store.get(l.key()), l.initial()));
+        l.onChange().accept(List.copyOf(current));
+
+        DefaultListModel<String> model = new DefaultListModel<>();
+        current.forEach(model::addElement);
+        JList<String> list = new JList<>(model);
+        list.setBackground(new Color(35, 35, 35));
+        list.setForeground(FG);
+        list.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        list.setSelectionBackground(new Color(55, 90, 140));
+        list.setSelectionForeground(FG);
+        list.setVisibleRowCount(5);
+
+        JTextField field = new JTextField(16);
+        list.addListSelectionListener(e -> {
+            String row = list.getSelectedValue();
+            if (!e.getValueIsAdjusting() && row != null) {
+                field.setText(row);
+            }
+        });
+        Runnable changed = () -> {
+            List<String> rows = new ArrayList<>();
+            for (int i = 0; i < model.size(); i++) {
+                rows.add(model.get(i));
+            }
+            store.set(l.key(), rows);
+            l.onChange().accept(List.copyOf(rows));
+        };
+        Runnable add = () -> {
+            String v = field.getText() == null ? "" : field.getText().trim();
+            if (!v.isEmpty() && !model.contains(v)) {
+                model.addElement(v);
+                list.setSelectedValue(v, true);
+                changed.run();
+            }
+        };
+        field.addActionListener(e -> add.run());   // Enter adds
+
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+        buttons.setBackground(BG);
+        buttons.add(field);
+        buttons.add(smallButton("Add", add));
+        buttons.add(smallButton("Remove", () -> {
+            String v = field.getText() == null ? "" : field.getText().trim();
+            if (model.removeElement(v)) {
+                field.setText("");
+                changed.run();
+            }
+        }));
+        for (SettingNode.ItemList.Filler f : l.fillers()) {
+            buttons.add(smallButton(f.label(), () -> {
+                String v = f.value().get();
+                if (v != null && !v.isBlank()) {
+                    field.setText(v.trim());
+                }
+            }));
+        }
+
+        JScrollPane scroll = new JScrollPane(list);
+        scroll.setPreferredSize(new Dimension(0, ITEM_LIST_HEIGHT_PX));
+        JPanel panel = new JPanel(new BorderLayout(2, 2));
+        panel.setBackground(BG);
+        panel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        panel.add(label(l.label()), BorderLayout.NORTH);
+        panel.add(scroll, BorderLayout.CENTER);
+        panel.add(buttons, BorderLayout.SOUTH);
+        panel.setMaximumSize(new Dimension(Integer.MAX_VALUE, ITEM_LIST_HEIGHT_PX + 80));
+        return panel;
+    }
+
+    /** A button in a row of them, the settings' dark look; what it runs may not throw out. */
+    private static JButton smallButton(String text, Runnable onClick) {
+        JButton button = new JButton(text);
+        button.setContentAreaFilled(false);
+        button.setOpaque(true);
+        button.setBackground(new Color(55, 55, 60));
+        button.setForeground(FG);
+        button.setFocusPainted(false);
+        button.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(90, 90, 95)),
+                BorderFactory.createEmptyBorder(BUTTON_PADDING_PX, BUTTON_PADDING_PX,
+                        BUTTON_PADDING_PX, BUTTON_PADDING_PX)));
+        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        button.addActionListener(e -> {
+            try {
+                onClick.run();
+            } catch (Throwable t) {
+                log.warn("Settings button '{}' threw", text, t);
+            }
+        });
+        return button;
     }
 
     private static JComponent renderRegexList(SettingNode.RegexList r, SettingsStore store) {
